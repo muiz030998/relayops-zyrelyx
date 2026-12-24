@@ -21,7 +21,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 </style></head><body><div class="wrap">
 <span class="badge">Zyrelyx Global AI Hackathon · Live Demo</span>
 <h1>RelayOps</h1>
-<p class="sub">A self-healing multi-agent operations copilot for small businesses (warung, kedai, toko). Six agents cooperate: forecast stock-outs, quote suppliers with retry + fallback, guard the cash buffer, draft customer replies without auto-sending, and audit every number before a human approves. Runs fully offline — no API key, no fabricated metrics.</p>
+<p class="sub">A self-healing multi-agent operations copilot for small businesses (warung, kedai, toko). A supervisor (Planner) routes work to specialist worker agents that forecast stock-outs, quote suppliers with retry + fallback, guard the cash buffer, draft customer replies without auto-sending, and audit every number. State is checkpointed after every agent stage, and execution pauses at a human-in-the-loop approval gate. Runs fully offline — no API key, no fabricated metrics.</p>
 
 <div class="agents" id="agents"></div>
 
@@ -46,10 +46,10 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 </div>
 
 <section class="card" style="margin-top:16px"><h2>Architecture</h2>
-<p class="sub">Intake → Planner (routing + budget guardrail) → Inventory (forecast + supplier tool, exponential-backoff retry, verified fallback supplier) → Cashflow (7-day buffer rule) → Customer (draft only, <code>autoSend=false</code>) → Auditor (5 guardrail checks) → Human approval gate. State and run history persist in <code>localStorage</code>. The deterministic engine in <code>src/engine.mjs</code> is the same code covered by the Node test suite; an LLM adapter can replace the reasoning step without changing the orchestration contract. Source: <a href="https://github.com/muiz030998/relayops-zyrelyx">github.com/muiz030998/relayops-zyrelyx</a></p></section>
+<p class="sub">Supervisor + workers: Intake → Planner/Supervisor (routing + budget guardrail) → Inventory worker (forecast + supplier tool, exponential-backoff retry, verified fallback supplier) → Cashflow worker (7-day buffer rule) → Customer worker (draft only, <code>autoSend=false</code>) → Auditor worker (7 guardrail checks) → human-in-the-loop approval gate. A hashed checkpoint snapshot of the shared state is saved after every agent stage and included in the trace and the exported JSON report, together with the recorded approval decision. A regression eval suite (price/stock injection, budget cap, cash buffer, auto-send ban, checkpoint, approval gate) runs in the Node tests and reports a measured pass-rate. State and run history persist in <code>localStorage</code>. The deterministic engine in <code>src/engine.mjs</code> is the same code covered by the Node test suite; an LLM adapter can replace the reasoning step without changing the orchestration contract. Source: <a href="https://github.com/muiz030998/relayops-zyrelyx">github.com/muiz030998/relayops-zyrelyx</a></p></section>
 </div>
 <script type="module">
-import { AGENTS, SCENARIOS, runWorkflow } from "./src/engine.mjs";
+import { AGENTS, SCENARIOS, runWorkflow, decideApproval } from "./src/engine.mjs";
 const $ = id => document.getElementById(id);
 $("agents").innerHTML = AGENTS.map(a=>`<div class="agent"><b>${a.name}</b><p>${a.role}</p></div>`).join("");
 $("scenario").innerHTML = Object.entries(SCENARIOS).map(([k,v])=>`<option value="${k}">${v.label}</option>`).join("");
@@ -76,11 +76,25 @@ $("run").onclick=async()=>{
     <div class="kpi"><span>Cash runway after</span><div>${plan.cashflow.runwayAfter}d</div></div>
     <div class="kpi"><span>Audit score</span><div>${plan.audit.score}/100</div></div>
     <div class="kpi"><span>Tool calls / retries</span><div>${plan.metrics.toolCalls} / ${plan.metrics.retries}</div></div>
+    <div class="kpi"><span>Checkpoints saved</span><div>${plan.checkpoints.length}</div></div>
+    <div class="kpi"><span>Approval gate</span><div id="gateStatus">${plan.approval.status}</div></div>
    </div>
    <p><b>Recommended action:</b> ${plan.action}</p>
    <p><b>Customer reply draft (not sent):</b><br><em>${plan.customerReply.text}</em></p>
    ${plan.audit.checks.map(c=>`<div class="check ${c.pass?"pass":"fail"}">${c.pass?"✓":"✗"} ${c.name}</div>`).join("")}
-   <p class="sub">Human approval required before any order or message is sent.</p>`;
+   <p class="sub"><b>Checkpoints:</b> ${plan.checkpoints.map(c=>`${c.id} (${c.hash})`).join(" · ")}</p>
+   <p class="sub">Human-in-the-loop: execution is paused at the approval gate. Your decision is recorded in the trace and the exported JSON; the customer reply is still never auto-sent.</p>
+   <button id="approve">✓ Approve plan</button>
+   <button class="ghost" id="reject">✗ Reject plan</button>`;
+  const decide=(decision)=>{
+    decideApproval(plan,{decision,by:"owner (demo)"});
+    $("gateStatus").textContent=plan.approval.status;
+    $("approve").disabled=true; $("reject").disabled=true;
+    const d=document.createElement("div"); d.className="ev approval";
+    d.innerHTML=`<b>[planner]</b> ${plan.trace[plan.trace.length-1].message}`; $("trace").appendChild(d); $("trace").scrollTop=1e9;
+  };
+  $("approve").onclick=()=>decide("approved");
+  $("reject").onclick=()=>decide("rejected");
 };
 $("export").onclick=()=>{
   const blob=new Blob([JSON.stringify(lastPlan,null,2)],{type:"application/json"});
