@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RelayOps — Self-Healing Multi-Agent Operations Copilot</title>
+<meta name="description" content="Six cooperating agents that forecast stock, guard cashflow, draft customer replies, and audit every action for small businesses.">
+<style>
+:root{--bg:#0b1020;--card:#141b33;--ink:#eef1ff;--mut:#9aa6c7;--acc:#ffb454;--ok:#3ddc97;--bad:#ff6b6b;--line:#26305a}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#24306b,var(--bg));color:var(--ink)}
+.wrap{max-width:1120px;margin:auto;padding:28px 18px 60px}h1{font-size:clamp(28px,5vw,46px);margin:.1em 0}.sub{color:var(--mut);max-width:760px;line-height:1.55}
+.badge{display:inline-block;background:#1d2750;border:1px solid var(--line);padding:4px 10px;border-radius:999px;font-size:13px;color:var(--acc)}
+.grid{display:grid;grid-template-columns:380px 1fr;gap:16px;margin-top:20px}@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+input,select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0e1430;color:var(--ink)}
+button{background:var(--acc);color:#1a1200;border:0;padding:12px 18px;border-radius:12px;font-weight:700;cursor:pointer;margin-top:14px}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.agents{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.agent{border:1px solid var(--line);border-radius:12px;padding:12px;background:#101736}
+.agent b{color:var(--acc)}.agent p{color:var(--mut);font-size:13px;line-height:1.45;margin:.4em 0 0}
+#trace{font-family:ui-monospace,Consolas,monospace;font-size:13px;line-height:1.6;max-height:380px;overflow:auto;white-space:pre-wrap}
+.ev b{color:var(--acc)}.retry{color:var(--bad)}.done{color:var(--ok)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:12px 0}.kpi{background:#101736;border:1px solid var(--line);border-radius:12px;padding:12px}.kpi span{color:var(--mut);font-size:12px}.kpi div{font-size:20px;font-weight:800}
+.check{font-size:14px;margin:6px 0}.pass{color:var(--ok)}.fail{color:var(--bad)}a{color:var(--acc)}
+</style></head><body><div class="wrap">
+<span class="badge">Zyrelyx Global AI Hackathon · Live Demo</span>
+<h1>RelayOps</h1>
+<p class="sub">A self-healing multi-agent operations copilot for small businesses (warung, kedai, toko). Six agents cooperate: forecast stock-outs, quote suppliers with retry + fallback, guard the cash buffer, draft customer replies without auto-sending, and audit every number before a human approves. Runs fully offline — no API key, no fabricated metrics.</p>
+
+<div class="agents" id="agents"></div>
+
+<div class="grid">
+<section class="card"><h2>1 · Business signals</h2>
+<label>Scenario preset</label><select id="scenario"></select>
+<label>Business name</label><input id="business">
+<label>Stock on hand (units)</label><input id="stock" type="number">
+<label>Daily sales (units)</label><input id="dailySales" type="number">
+<label>Cash available (Rp)</label><input id="cash" type="number">
+<label>Daily revenue (Rp)</label><input id="dailyRevenue" type="number">
+<label>Daily cost (Rp)</label><input id="dailyCost" type="number">
+<label>Budget cap for this run (Rp)</label><input id="budgetCap" type="number">
+<label>Customer issue</label><select id="issue"><option value="stockout">Stock-out notice</option><option value="complaint">Complaint</option><option value="promo">Promo</option></select>
+<label><input type="checkbox" id="injectFailure" style="width:auto"> Inject supplier API failure (prove retry + fallback)</label>
+<button id="run">▶ Run agent workflow</button>
+<button class="ghost" id="export" disabled>⬇ Export run report (JSON)</button>
+<p class="sub" id="history"></p></section>
+
+<section class="card"><h2>2 · Agent trace (live)</h2><div id="trace">Press “Run agent workflow”.</div>
+<h2>3 · Audited action plan</h2><div id="result"><p class="sub">No run yet.</p></div></section>
+</div>
+
+<section class="card" style="margin-top:16px"><h2>Architecture</h2>
+<p class="sub">Intake → Planner (routing + budget guardrail) → Inventory (forecast + supplier tool, exponential-backoff retry, verified fallback supplier) → Cashflow (7-day buffer rule) → Customer (draft only, <code>autoSend=false</code>) → Auditor (5 guardrail checks) → Human approval gate. State and run history persist in <code>localStorage</code>. The deterministic engine in <code>src/engine.mjs</code> is the same code covered by the Node test suite; an LLM adapter can replace the reasoning step without changing the orchestration contract. Source: <a href="https://github.com/muiz030998/relayops-zyrelyx">github.com/muiz030998/relayops-zyrelyx</a></p></section>
+</div>
+<script type="module">
+import { AGENTS, SCENARIOS, runWorkflow } from "./src/engine.mjs";
+const $ = id => document.getElementById(id);
+$("agents").innerHTML = AGENTS.map(a=>`<div class="agent"><b>${a.name}</b><p>${a.role}</p></div>`).join("");
+$("scenario").innerHTML = Object.entries(SCENARIOS).map(([k,v])=>`<option value="${k}">${v.label}</option>`).join("");
+function load(key){ const s=SCENARIOS[key]; for(const f of ["business","stock","dailySales","cash","dailyRevenue","dailyCost","budgetCap","issue"]) $(f).value=s[f]; }
+$("scenario").onchange=e=>load(e.target.value); load("stockout");
+let lastPlan=null;
+const hist=JSON.parse(localStorage.getItem("relayops-history")||"[]");
+$("history").textContent = hist.length?`Memory: ${hist.length} previous run(s) stored locally. Last: ${hist[hist.length-1].business} — ${hist[hist.length-1].action}`:"Memory: no previous runs yet.";
+$("run").onclick=async()=>{
+  $("trace").innerHTML=""; $("result").innerHTML="<p class=sub>Agents working…</p>";
+  const input={}; for(const f of ["business","stock","dailySales","cash","dailyRevenue","dailyCost","budgetCap","issue"]) input[f]=$(f).value;
+  input.injectFailure=$("injectFailure").checked;
+  const plan=await runWorkflow(input,{onEvent:ev=>{
+    const d=document.createElement("div"); d.className="ev "+ev.type;
+    d.innerHTML=`<b>[${ev.agent}]</b> ${ev.message}`; $("trace").appendChild(d); $("trace").scrollTop=1e9;
+  }});
+  lastPlan=plan; $("export").disabled=false;
+  hist.push({at:new Date().toISOString(),business:plan.business,action:plan.action,audit:plan.audit.score});
+  localStorage.setItem("relayops-history",JSON.stringify(hist.slice(-20)));
+  $("result").innerHTML=`
+   <div class="kpis">
+    <div class="kpi"><span>Stock risk</span><div>${plan.forecast.risk}</div></div>
+    <div class="kpi"><span>Days of stock</span><div>${plan.forecast.daysLeft}</div></div>
+    <div class="kpi"><span>Cash runway after</span><div>${plan.cashflow.runwayAfter}d</div></div>
+    <div class="kpi"><span>Audit score</span><div>${plan.audit.score}/100</div></div>
+    <div class="kpi"><span>Tool calls / retries</span><div>${plan.metrics.toolCalls} / ${plan.metrics.retries}</div></div>
+   </div>
+   <p><b>Recommended action:</b> ${plan.action}</p>
+   <p><b>Customer reply draft (not sent):</b><br><em>${plan.customerReply.text}</em></p>
+   ${plan.audit.checks.map(c=>`<div class="check ${c.pass?"pass":"fail"}">${c.pass?"✓":"✗"} ${c.name}</div>`).join("")}
+   <p class="sub">Human approval required before any order or message is sent.</p>`;
+};
+$("export").onclick=()=>{
+  const blob=new Blob([JSON.stringify(lastPlan,null,2)],{type:"application/json"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="relayops-run-report.json"; a.click();
+};
+</script></body></html>
